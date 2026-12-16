@@ -6,7 +6,6 @@ logger = logging.getLogger(__name__)
 
 from time import time as ttime
 
-import faiss
 import librosa
 import numpy as np
 import parselmouth
@@ -15,6 +14,7 @@ import torch.nn.functional as F
 from scipy import signal
 
 from infer.hubert import extract_hubert_features
+from infer.vc.retrieval import load_index, retrieve
 from tools.cuda_graph import cuda_graph_enabled, run_cuda_graph
 
 bh, ah = signal.butter(N=5, Wn=48, btype="high", fs=16000)
@@ -174,19 +174,12 @@ class Pipeline(object):
             )
         if protect < 0.5 and pitch is not None and pitchf is not None:
             feats0 = feats.clone()
-        if (
-            not isinstance(index, type(None))
-            and not isinstance(index_vectors, type(None))
-            and index_rate != 0
-        ):
+        if index is not None and index_rate != 0:
             npy = feats[0].cpu().numpy()
             if self.is_half:
                 npy = npy.astype("float32")
 
-            score, ix = index.search(npy, k=8)
-            weight = np.square(1 / score)
-            weight /= weight.sum(axis=1, keepdims=True)
-            npy = np.sum(index_vectors[ix] * np.expand_dims(weight, axis=2), axis=1)
+            npy = retrieve(index, index_vectors, npy)
 
             if self.is_half:
                 npy = npy.astype("float16")
@@ -276,8 +269,7 @@ class Pipeline(object):
             and index_rate != 0
         ):
             try:
-                index = faiss.read_index(file_index)
-                index_vectors = index.reconstruct_n(0, index.ntotal)
+                index, index_vectors = load_index(file_index)
             except:
                 traceback.print_exc()
                 index = index_vectors = None
